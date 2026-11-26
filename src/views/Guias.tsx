@@ -1,6 +1,7 @@
 import {
   Box,
   Button,
+  CircularProgress,
   Container,
   FormControl,
   Grid,
@@ -72,6 +73,13 @@ const DESCARGAS = [
   { tipo: 'hash', texto: 'Lista Hash', icono: <TagRoundedIcon fontSize="small" color="secondary" /> },
 ];
 
+/** Igual que EstadoElectronicoController::MAXIMO_DESCARGA en guiasapi. */
+const MAXIMO_DESCARGA = 300;
+
+/** Fechas YYYY-MM-DD en orden y del mismo mes (la descarga masiva lo exige). */
+const esMismoMes = (inicio: string, fin: string) =>
+  /^\d{4}-\d{2}-\d{2}$/.test(inicio) && /^\d{4}-\d{2}-\d{2}$/.test(fin) && inicio <= fin && inicio.slice(0, 7) === fin.slice(0, 7);
+
 // Primer y último día del mes actual (YYYY-MM-DD)
 const getCurrentMonthRange = () => {
   const now = new Date();
@@ -131,6 +139,10 @@ const Guias = () => {
   /** Menú de descargas en el celular */
   const [anclaDescargas, setAnclaDescargas] = useState<null | HTMLElement>(null);
 
+  /** Filtros de la última búsqueda: el total de la tabla corresponde a ellos. */
+  const [filtrosConsultados, setFiltrosConsultados] = useState<string | null>(null);
+  const [descargando, setDescargando] = useState<string | null>(null);
+
   const handleCloseModalForm = () => {
     setModalsForms((prev) => ({ ...prev, open: false }));
   };
@@ -165,6 +177,7 @@ const Guias = () => {
     setIsLoading(true);
 
     const params = filtros();
+    const consultados = params.toString();
     params.append('page', (page + 1).toString()); // Backend pages are 1-indexed
     params.append('per_page', rowsPerPage.toString());
 
@@ -173,6 +186,7 @@ const Guias = () => {
       if (data) {
         setGuias(data.data);
         setTotalCount(data.pagination.total);
+        setFiltrosConsultados(consultados);
       } else {
         setGuias([]);
       }
@@ -198,16 +212,33 @@ const Guias = () => {
     }
   }
 
+  /**
+   * Por qué no se puede descargar en lote con los filtros actuales (null = sí se puede).
+   * El total es el de la última búsqueda: si los filtros cambiaron, hay que volver a buscar.
+   */
+  const bloqueoDescarga = (() => {
+    if (!esMismoMes(fechaIni, fechaFin)) return 'Solo se puede descargar comprobantes dentro del mismo mes.';
+    if (filtrosConsultados !== filtros().toString()) return 'Cambiaste los filtros: pulsa «Buscar» para actualizar el total.';
+    if (totalCount === 0) return 'No hay guías en la consulta.';
+    if (totalCount > MAXIMO_DESCARGA) return `La consulta tiene ${totalCount} guías; el máximo por descarga es ${MAXIMO_DESCARGA}. Acota los filtros.`;
+    return null;
+  })();
+
   const handleDescargarArchivos = async (tipo: string) => {
     setAnclaDescargas(null);
+    if (bloqueoDescarga || descargando) return;
     const params = filtros();
     params.append('type', tipo);
+    setDescargando(tipo);
     try {
       const data = await GuiaServices.descargar(params.toString());
-      descargarBlob(data, tipo === 'hash' ? 'descarga.xlsx' : 'descarga.zip');
+      const mes = fechaIni.slice(0, 7);
+      descargarBlob(data, tipo === 'hash' ? `hash-qr-${mes}.xlsx` : `guias-${tipo}-${mes}.zip`);
     } catch (error) {
       console.log('Error al descargar los archivos', error);
-      getError('Error al descargar los archivos');
+      getError(typeof error === 'string' ? error : 'Error al descargar los archivos');
+    } finally {
+      setDescargando(null);
     }
   }
 
@@ -385,8 +416,8 @@ const Guias = () => {
                 transformOrigin={{ vertical: 'top', horizontal: 'right' }}
               >
                 {DESCARGAS.map((d) => (
-                  <MenuItem key={d.tipo} onClick={() => handleDescargarArchivos(d.tipo)}>
-                    <ListItemIcon>{d.icono}</ListItemIcon>
+                  <MenuItem key={d.tipo} disabled={!!bloqueoDescarga || !!descargando} onClick={() => handleDescargarArchivos(d.tipo)}>
+                    <ListItemIcon>{descargando === d.tipo ? <CircularProgress size={18} /> : d.icono}</ListItemIcon>
                     <ListItemText>{d.texto}</ListItemText>
                   </MenuItem>
                 ))}
@@ -402,7 +433,8 @@ const Guias = () => {
                   key={d.tipo}
                   size="small"
                   variant="text"
-                  startIcon={d.icono}
+                  startIcon={descargando === d.tipo ? <CircularProgress size={16} /> : d.icono}
+                  disabled={!!bloqueoDescarga || !!descargando}
                   onClick={() => handleDescargarArchivos(d.tipo)}
                 >
                   {d.texto}
@@ -410,6 +442,19 @@ const Guias = () => {
               ))}
             </>
           )}
+
+          {/* Cuántas guías entran en la descarga y, si no se puede, por qué */}
+          <Typography
+            variant="caption"
+            color={bloqueoDescarga ? 'warning.main' : 'text.secondary'}
+            sx={{ width: '100%', mt: 0.5 }}
+          >
+            {descargando
+              ? `Preparando la descarga de ${totalCount} guía${totalCount === 1 ? '' : 's'}… puede tardar un minuto.`
+              : bloqueoDescarga
+                ? bloqueoDescarga
+                : `${totalCount} guía${totalCount === 1 ? '' : 's'} en la consulta (máximo ${MAXIMO_DESCARGA} por descarga).`}
+          </Typography>
         </Box>
       </Paper>
 

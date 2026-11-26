@@ -145,9 +145,18 @@ export const GuiaServices = {
       return data;
       
     } catch (error) {
-      
       console.error("Error al descargar las guias:", error);
-      throw error?.response?.data?.message || "Error al descargar las guias";
+      // Con responseType 'blob' el error JSON también llega como Blob: se lee para mostrar su mensaje
+      const cuerpo = error?.response?.data;
+      if (cuerpo instanceof Blob) {
+        try {
+          const json = JSON.parse(await cuerpo.text());
+          throw json?.message || json?.error || "Error al descargar las guias";
+        } catch (e) {
+          if (typeof e === "string") throw e;
+        }
+      }
+      throw cuerpo?.message || "Error al descargar las guias";
     }
   },
 
